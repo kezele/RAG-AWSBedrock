@@ -1,0 +1,80 @@
+# NOTE - each section of this code should be run in blocks in this order to optimize runtime and compiling dependencies 
+
+# Installations
+!pip -q install boto3
+
+# Imports
+import os
+
+# Clear any old credentials that might still be cached
+for k in ["AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION"]:
+    os.environ.pop(k, None)
+
+# Set your permanent IAM credentials
+os.environ["AWS_ACCESS_KEY_ID"]     = "Removed for privacy"  # ← your key
+os.environ["AWS_SECRET_ACCESS_KEY"] = "WNAGzZbpBDCYHijAsCJye/ua9klfVubtbKbSDgRx"
+os.environ["AWS_DEFAULT_REGION"]    = "us-east-1"
+
+print("AWS credentials set. Region:", os.environ["AWS_DEFAULT_REGION"])
+
+import boto3
+sts = boto3.client("sts", region_name="us-east-1")
+print(sts.get_caller_identity())
+
+# --- Step 3: identifiers for your Bedrock Knowledge Base setup ---
+
+REGION   = "us-east-1"   # same region you built everything in (N. Virginia)
+KB_ID    = "CLNMOT3WEB"  # your Knowledge Base ID
+MODEL_ID = "anthropic.claude-3-sonnet-20240229-v1:0"  # the model you used
+
+import boto3, json, os
+from botocore.exceptions import ClientError
+
+REGION = os.environ.get("AWS_DEFAULT_REGION", REGION)
+
+# Use the Bedrock **Agent Runtime** client (for Knowledge Bases)
+br = boto3.client("bedrock-agent-runtime", region_name=REGION)
+
+def ask(query: str, k: int = 5):
+    """
+    Calls Bedrock RetrieveAndGenerate against your Knowledge Base.
+    Returns (answer_text, citations_list). Raises on AWS errors.
+    """
+    try:
+        resp = br.retrieve_and_generate(
+            input={"text": query},
+            retrieveAndGenerateConfiguration={
+                "type": "KNOWLEDGE_BASE",
+                "knowledgeBaseConfiguration": {
+                    "knowledgeBaseId": KB_ID,
+                    "modelArn": f"arn:aws:bedrock:{REGION}::foundation-model/{MODEL_ID}",
+                    "retrievalConfiguration": {
+                        "vectorSearchConfiguration": {"numberOfResults": k}
+                    }
+                }
+            }
+        )
+    except ClientError as e:
+        print("AWS error:", e.response.get("Error", {}))
+        raise
+
+    answer = resp.get("output", {}).get("text", "")
+    cites  = []
+    for c in resp.get("citations", []):
+        loc = (c.get("location", {}).get("s3Location", {}) or {}).get("uri")
+        txt = (c.get("content", {}).get("text", "") or "").replace("\n", " ")
+        cites.append({"uri": loc, "snippet": txt[:300]})
+    return answer, cites
+
+def RAGtester(q: str, k: int = 5):
+    ans, cites = ask(q, k=k)
+    print("Q:", q, "\n")
+    print("A:", ans, "\n")
+
+# Testing
+RAGtester("Are you sure that cornea is a transaprent tissue?")
+
+# Outputs generated
+Q: Are you sure that cornea is a transaprent tissue? 
+
+A: Yes, the search results confirm that the cornea is a tough, transparent tissue that covers the anterior surface of the eye. 
